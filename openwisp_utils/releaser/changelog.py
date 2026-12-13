@@ -8,8 +8,9 @@ import tempfile
 
 import questionary
 
-from .constants import ISSUE_REFERENCE_KEYWORDS, MARKDOWN_HEADING
-from .utils import _call_docstrfmt
+from .constants import ISSUE_REFERENCE_KEYWORDS, MAIN_BRANCHES, MARKDOWN_HEADING
+from .recovery import git
+from .utils import _call_docstrfmt, get_current_branch
 
 CHANGELOG_BODY_MARKER = "OW_CHANGELOG_BODY:"
 BACKPORT_MARKER_PATTERN = re.compile(r"\s*\[backport\s+\d+(?:\.\d+)*\]")
@@ -56,6 +57,51 @@ def find_cliff_config():
         return None
 
 
+def _latest_release_tag(pattern, *filters):
+    tags = git("tag", "--list", "--sort=-version:refname", *filters, pattern).stdout
+    return next(
+        (tag for tag in tags.splitlines() if re.fullmatch(r"\d+\.\d+\.\d+", tag)),
+        None,
+    )
+
+
+def _released_backports():
+    """Find original commits already shipped in the last stable series."""
+    if get_current_branch() not in MAIN_BRANCHES:
+        return []
+    base = _latest_release_tag("*.*.0", "--merged=HEAD")
+    if not base:
+        return []
+    series = base.rsplit(".", 1)[0]
+    refs = (f"refs/heads/{series}", f"refs/remotes/origin/{series}")
+    branches = git("for-each-ref", "--format=%(refname)", *refs).stdout.splitlines()
+    merged = [f"--merged={ref}" for ref in refs if ref in branches]
+    if not merged:
+        return []
+    # The tip can contain pending backports. Stop at the last published tag.
+    latest = _latest_release_tag(f"{series}.*", f"--contains=refs/tags/{base}", *merged)
+    if not latest or latest == base:
+        return []
+    messages = git(
+        "log",
+        "--format=%b",
+        "--grep=cherry picked from commit",
+        f"refs/tags/{base}..refs/tags/{latest}",
+        "--",
+    ).stdout
+    originals = set()
+    for sha in re.findall(
+        r"^\(cherry picked from commit ([0-9a-f]{7,40})\)$", messages, re.M
+    ):
+        if len(sha) < 40:
+            matches = git("rev-parse", f"--disambiguate={sha}").stdout.splitlines()
+            if len(matches) != 1:
+                continue
+            sha = matches[0]
+        originals.add(sha)
+    return sorted(originals)
+
+
 def run_git_cliff(version=None, *, pull=True):
     """Runs git-cliff for untagged commits on the current branch."""
     config_path = find_cliff_config()
@@ -88,6 +134,8 @@ def run_git_cliff(version=None, *, pull=True):
         ]
         if version:
             cmd.extend(["--tag", version])
+            for commit in _released_backports():
+                cmd.extend(["--skip-commit", commit])
 
         result = subprocess.run(
             cmd,

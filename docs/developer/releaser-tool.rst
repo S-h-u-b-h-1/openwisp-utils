@@ -96,6 +96,14 @@ are discarded. You can review the generated notes before the releaser
 modifies any files. On an old stable branch, only tags reachable from that
 branch determine the changelog range.
 
+On ``main`` and ``master``, feature release notes omit commits already
+cherry-picked into a tagged patch release of the latest stable series. For
+example, if ``1.2.0`` is the latest feature tag, the releaser checks the
+local or remote-tracking ``1.2`` branch through its latest final ``1.2.x``
+tag. Use ``git cherry-pick -x`` to record the original commit. A backport
+request alone or a cherry-pick after that tag does not remove an entry
+from the feature release notes.
+
 If your Markdown changelog contains fenced code, remove the fences or
 replace the examples with indented code blocks and commit the change on
 the release base before running the releaser. You can restore the original

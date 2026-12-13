@@ -194,6 +194,54 @@ Co-authored-by: Test User <test@example.com>
     assert "Co-authored-by:" not in actual_output
 
 
+@pytest.mark.parametrize("branch", ["main", "master"])
+def test_feature_changelog_skips_only_released_backports(git_repo, branch):
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], capture_output=True, check=True, text=True
+        ).stdout.strip()
+
+    def commit(name, subject):
+        with open(name, "w") as file:
+            file.write(name)
+        git("add", name)
+        git("commit", "-m", subject)
+        return git("rev-parse", "HEAD")
+
+    if branch != "main":
+        git("branch", "-m", branch)
+    commit("initial", "[feature] Added initial feature")
+    git("tag", "1.2.0")
+    git("branch", "1.2")
+    shipped = commit("shipped", "[fix] Fixed released bug")
+    short = commit("short", "[fix] Fixed earlier bug")
+    pending = commit("pending", "[fix] Fixed pending bug [backport 1.2]")
+    commit("other", "[feature] Added unrelated feature")
+    assert "Fixed released bug" in run_git_cliff(version="1.3.0", pull=False)
+    git("checkout", "1.2")
+    git("cherry-pick", "-x", shipped)
+    commit(
+        "manual",
+        f"[fix] Applied earlier fix\n\n(cherry picked from commit {short[:10]})",
+    )
+    commit("notes", "[release] Version 1.2.1")
+    git("tag", "-a", "1.2.1", "-m", "1.2.1")
+    git("cherry-pick", "-x", pending)
+    git("tag", "1.2.2-rc1")
+    git("checkout", branch)
+    if branch == "master":
+        git("update-ref", "refs/remotes/origin/1.2", "1.2")
+        git("branch", "-D", "1.2")
+
+    notes = run_git_cliff(version="1.3.0", pull=False)
+    assert "Fixed released bug" not in notes
+    assert "Fixed earlier bug" not in notes
+    assert "Fixed pending bug" in notes
+    assert "Added unrelated feature" in notes
+    assert git("branch", "--show-current") == branch
+    assert not git("status", "--porcelain")
+
+
 def test_changelog_generation_for_old_stable_branch_uses_latest_branch_tag(git_repo):
     """Tests that releases on old stable branches exclude prior stable releases."""
 

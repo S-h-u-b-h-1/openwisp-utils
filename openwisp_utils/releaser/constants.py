@@ -1,3 +1,5 @@
+MAIN_BRANCHES = ("master", "main")
+
 ISSUE_REFERENCE_KEYWORDS = (
     "Close",
     "Closes",
